@@ -1117,10 +1117,20 @@ namespace platf::jindam_ic {
     }
   }  // namespace
 
+  /**
+   * @brief 입력방식 3(Interception)이 설정에서 켜져 있는지 확인한다.
+   * @return 켜져 있으면 true.
+   */
   bool enabled() {
     return config::input.jindam_interception;
   }
 
+  /**
+   * @brief 마우스를 상대 이동시킨다.
+   * @param dx 가로 이동량.
+   * @param dy 세로 이동량.
+   * @return 전송했으면 true.
+   */
   bool move(int dx, int dy) {
     std::lock_guard lg {g_mutex};
     if (!ensure()) {
@@ -1130,6 +1140,14 @@ namespace platf::jindam_ic {
     return true;
   }
 
+  /**
+   * @brief 마우스를 절대 위치로 이동시킨다.
+   * @param x 가로 좌표.
+   * @param y 세로 좌표.
+   * @param w 기준 폭.
+   * @param h 기준 높이.
+   * @return 전송했으면 true.
+   */
   bool move_abs(float x, float y, int w, int h) {
     std::lock_guard lg {g_mutex};
     if (!ensure() || w <= 0 || h <= 0) {
@@ -1143,6 +1161,12 @@ namespace platf::jindam_ic {
     return true;
   }
 
+  /**
+   * @brief 마우스 버튼을 누르거나 뗀다.
+   * @param sun_button Sunshine 버튼 번호.
+   * @param release 뗌 여부.
+   * @return 전송했으면 true.
+   */
   bool button(int sun_button, bool release) {
     std::lock_guard lg {g_mutex};
     if (!ensure()) {
@@ -1161,6 +1185,11 @@ namespace platf::jindam_ic {
     return true;
   }
 
+  /**
+   * @brief 휠 이동량을 short 범위로 제한한다.
+   * @param d 원본 이동량.
+   * @return 제한된 값.
+   */
   short clamp_wheel(int d) {
     if (d > 32767) {
       d = 32767;
@@ -1172,6 +1201,11 @@ namespace platf::jindam_ic {
     return static_cast<short>(d);
   }
 
+  /**
+   * @brief 세로 스크롤을 전송한다.
+   * @param high_res_distance 스크롤 양.
+   * @return 전송했으면 true.
+   */
   bool scroll_v(int high_res_distance) {
     std::lock_guard lg {g_mutex};
     if (!ensure()) {
@@ -1181,6 +1215,11 @@ namespace platf::jindam_ic {
     return true;
   }
 
+  /**
+   * @brief 가로 스크롤을 전송한다.
+   * @param high_res_distance 스크롤 양.
+   * @return 전송했으면 true.
+   */
   bool scroll_h(int high_res_distance) {
     std::lock_guard lg {g_mutex};
     if (!ensure()) {
@@ -1190,6 +1229,12 @@ namespace platf::jindam_ic {
     return true;
   }
 
+  /**
+   * @brief 키보드 키를 누르거나 뗀다.
+   * @param vk 윈도우 가상 키 코드.
+   * @param release 뗌 여부.
+   * @return 전송했으면 true.
+   */
   bool key(std::uint16_t vk, bool release) {
     std::lock_guard lg {g_mutex};
     if (!ensure()) {
@@ -1213,6 +1258,12 @@ namespace platf::jindam_ic {
   }
 
   // 유니코드 텍스트(붙여넣기 등)는 게임 입력이 아니므로 SendInput 유니코드로 처리
+  /**
+   * @brief 유니코드 텍스트를 입력한다.
+   * @param utf8 UTF-8 문자열.
+   * @param size 바이트 수.
+   * @return 처리했으면 true.
+   */
   bool text(const char *utf8, int size) {
     if (!enabled() || !utf8 || size <= 0) {
       return false;
