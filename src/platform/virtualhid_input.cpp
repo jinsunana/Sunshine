@@ -1009,14 +1009,14 @@ namespace platf::virtualhid {
 namespace platf::jindam_ic {
   namespace {
     // interception.h 상수(헤더 없이 직접 정의)
-    constexpr unsigned short MOUSE_LEFT_DOWN = 0x001, MOUSE_LEFT_UP = 0x002;
-    constexpr unsigned short MOUSE_RIGHT_DOWN = 0x004, MOUSE_RIGHT_UP = 0x008;
-    constexpr unsigned short MOUSE_MIDDLE_DOWN = 0x010, MOUSE_MIDDLE_UP = 0x020;
-    constexpr unsigned short MOUSE_B4_DOWN = 0x040, MOUSE_B4_UP = 0x080;
-    constexpr unsigned short MOUSE_B5_DOWN = 0x100, MOUSE_B5_UP = 0x200;
-    constexpr unsigned short MOUSE_WHEEL = 0x400, MOUSE_HWHEEL = 0x800;
-    constexpr unsigned short MOUSE_MOVE_RELATIVE = 0x000, MOUSE_MOVE_ABSOLUTE = 0x001;
-    constexpr unsigned short KEY_DOWN = 0x00, KEY_UP = 0x01, KEY_E0 = 0x02;
+    constexpr unsigned short IC_MOUSE_LEFT_DOWN = 0x001, IC_MOUSE_LEFT_UP = 0x002;
+    constexpr unsigned short IC_MOUSE_RIGHT_DOWN = 0x004, IC_MOUSE_RIGHT_UP = 0x008;
+    constexpr unsigned short IC_MOUSE_MIDDLE_DOWN = 0x010, IC_MOUSE_MIDDLE_UP = 0x020;
+    constexpr unsigned short IC_MOUSE_B4_DOWN = 0x040, IC_MOUSE_B4_UP = 0x080;
+    constexpr unsigned short IC_MOUSE_B5_DOWN = 0x100, IC_MOUSE_B5_UP = 0x200;
+    constexpr unsigned short IC_MOUSE_WHEEL = 0x400, IC_MOUSE_HWHEEL = 0x800;
+    constexpr unsigned short IC_MOUSE_MOVE_RELATIVE = 0x000, IC_MOUSE_MOVE_ABSOLUTE = 0x001;
+    constexpr unsigned short IC_KEY_DOWN = 0x00, IC_KEY_UP = 0x01, IC_KEY_E0 = 0x02;
 
 #pragma pack(push, 1)
     struct MouseStroke {
@@ -1126,7 +1126,7 @@ namespace platf::jindam_ic {
     if (!ensure()) {
       return false;
     }
-    send_mouse(0, MOUSE_MOVE_RELATIVE, 0, dx, dy);
+    send_mouse(0, IC_MOUSE_MOVE_RELATIVE, 0, dx, dy);
     return true;
   }
 
@@ -1139,7 +1139,7 @@ namespace platf::jindam_ic {
     int iy = static_cast<int>(std::lround(y * 65535.0 / h));
     if (ix < 0) ix = 0; else if (ix > 65535) ix = 65535;
     if (iy < 0) iy = 0; else if (iy > 65535) iy = 65535;
-    send_mouse(0, MOUSE_MOVE_ABSOLUTE, 0, ix, iy);
+    send_mouse(0, IC_MOUSE_MOVE_ABSOLUTE, 0, ix, iy);
     return true;
   }
 
@@ -1150,14 +1150,14 @@ namespace platf::jindam_ic {
     }
     unsigned short st = 0;
     switch (sun_button) {
-      case BUTTON_LEFT: st = release ? MOUSE_LEFT_UP : MOUSE_LEFT_DOWN; break;
-      case BUTTON_MIDDLE: st = release ? MOUSE_MIDDLE_UP : MOUSE_MIDDLE_DOWN; break;
-      case BUTTON_RIGHT: st = release ? MOUSE_RIGHT_UP : MOUSE_RIGHT_DOWN; break;
-      case BUTTON_X1: st = release ? MOUSE_B4_UP : MOUSE_B4_DOWN; break;
-      case BUTTON_X2: st = release ? MOUSE_B5_UP : MOUSE_B5_DOWN; break;
+      case BUTTON_LEFT: st = release ? IC_MOUSE_LEFT_UP : IC_MOUSE_LEFT_DOWN; break;
+      case BUTTON_MIDDLE: st = release ? IC_MOUSE_MIDDLE_UP : IC_MOUSE_MIDDLE_DOWN; break;
+      case BUTTON_RIGHT: st = release ? IC_MOUSE_RIGHT_UP : IC_MOUSE_RIGHT_DOWN; break;
+      case BUTTON_X1: st = release ? IC_MOUSE_B4_UP : IC_MOUSE_B4_DOWN; break;
+      case BUTTON_X2: st = release ? IC_MOUSE_B5_UP : IC_MOUSE_B5_DOWN; break;
       default: return false;
     }
-    send_mouse(st, MOUSE_MOVE_RELATIVE, 0, 0, 0);
+    send_mouse(st, IC_MOUSE_MOVE_RELATIVE, 0, 0, 0);
     return true;
   }
 
@@ -1177,7 +1177,7 @@ namespace platf::jindam_ic {
     if (!ensure()) {
       return false;
     }
-    send_mouse(MOUSE_WHEEL, MOUSE_MOVE_RELATIVE, clamp_wheel(high_res_distance), 0, 0);
+    send_mouse(IC_MOUSE_WHEEL, IC_MOUSE_MOVE_RELATIVE, clamp_wheel(high_res_distance), 0, 0);
     return true;
   }
 
@@ -1186,7 +1186,7 @@ namespace platf::jindam_ic {
     if (!ensure()) {
       return false;
     }
-    send_mouse(MOUSE_HWHEEL, MOUSE_MOVE_RELATIVE, clamp_wheel(high_res_distance), 0, 0);
+    send_mouse(IC_MOUSE_HWHEEL, IC_MOUSE_MOVE_RELATIVE, clamp_wheel(high_res_distance), 0, 0);
     return true;
   }
 
@@ -1204,9 +1204,9 @@ namespace platf::jindam_ic {
     if (code == 0) {
       return false;
     }
-    unsigned short state = release ? KEY_UP : KEY_DOWN;
+    unsigned short state = release ? IC_KEY_UP : IC_KEY_DOWN;
     if (extended) {
-      state |= KEY_E0;
+      state |= IC_KEY_E0;
     }
     send_key(code, state);
     return true;
