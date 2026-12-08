@@ -306,6 +306,8 @@ namespace config {
 
     bool high_resolution_scrolling;  ///< Enable high-resolution mouse-wheel events.
     bool native_pen_touch;  ///< Enable native pen and touch injection.
+
+    bool jindam_interception;  ///< 진담컴: 입력방식 3 — Interception 드라이버로 입력을 보냄.
   };
 
   namespace flag {

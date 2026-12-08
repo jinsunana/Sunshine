@@ -1,0 +1,18 @@
+name: jindam-build
+# 진담컴 원격용 Sunshine 빌드 (입력방식 3 = Interception 포함, AMD64, 서명 없음)
+
+on:
+  push:
+    branches: [jindam]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci-windows.yml
+    with:
+      publish_release: 'false'
+      release_commit: ${{ github.sha }}
+      release_version: '0.0.1'

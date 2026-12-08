@@ -17,6 +17,14 @@
 #include <random>
 #include <string_view>
 #include <utility>
+#include <string>
+#include <vector>
+#ifdef _WIN32
+  #ifndef NOMINMAX
+    #define NOMINMAX
+  #endif
+  #include <windows.h>
+#endif
 
 // local includes
 #include "src/config.h"
@@ -994,6 +1002,247 @@ namespace platf::virtualhid {
 
 }  // namespace platf::virtualhid
 
+#ifdef _WIN32
+// ===== 진담컴: 입력방식 3 — Interception 드라이버로 입력 전송 =====
+// interception.dll을 실행 파일 옆에 두면 동적으로 불러온다(빌드에 SDK 불필요).
+// 게임이 소프트웨어 입력(SendInput)을 막을 때, 진짜 HID 장치처럼 입력을 넣기 위함.
+namespace platf::jindam_ic {
+  namespace {
+    // interception.h 상수(헤더 없이 직접 정의)
+    constexpr unsigned short MOUSE_LEFT_DOWN = 0x001, MOUSE_LEFT_UP = 0x002;
+    constexpr unsigned short MOUSE_RIGHT_DOWN = 0x004, MOUSE_RIGHT_UP = 0x008;
+    constexpr unsigned short MOUSE_MIDDLE_DOWN = 0x010, MOUSE_MIDDLE_UP = 0x020;
+    constexpr unsigned short MOUSE_B4_DOWN = 0x040, MOUSE_B4_UP = 0x080;
+    constexpr unsigned short MOUSE_B5_DOWN = 0x100, MOUSE_B5_UP = 0x200;
+    constexpr unsigned short MOUSE_WHEEL = 0x400, MOUSE_HWHEEL = 0x800;
+    constexpr unsigned short MOUSE_MOVE_RELATIVE = 0x000, MOUSE_MOVE_ABSOLUTE = 0x001;
+    constexpr unsigned short KEY_DOWN = 0x00, KEY_UP = 0x01, KEY_E0 = 0x02;
+
+#pragma pack(push, 1)
+    struct MouseStroke {
+      unsigned short state;
+      unsigned short flags;
+      short rolling;
+      int x;
+      int y;
+      unsigned int information;
+    };
+    struct KeyStroke {
+      unsigned short code;
+      unsigned short state;
+      unsigned int information;
+    };
+#pragma pack(pop)
+
+    using ctx_t = void *;
+    using create_fn = ctx_t (*)();
+    using destroy_fn = void (*)(ctx_t);
+    using send_fn = int (*)(ctx_t, int, const void *, unsigned int);
+    using hwid_fn = unsigned int (*)(ctx_t, int, void *, unsigned int);
+
+    std::mutex g_mutex;
+    bool g_tried = false;
+    ctx_t g_ctx = nullptr;
+    create_fn g_create = nullptr;
+    destroy_fn g_destroy = nullptr;
+    send_fn g_send = nullptr;
+    hwid_fn g_hwid = nullptr;
+    int g_kbd = 0;  // 1..10
+    int g_mouse = 0;  // 11..20
+
+    bool ensure() {
+      if (g_ctx && g_kbd && g_mouse) {
+        return true;
+      }
+      if (g_tried && !g_ctx) {
+        return false;  // 로드 실패했으면 매번 다시 시도하지 않음
+      }
+      g_tried = true;
+
+      HMODULE mod = LoadLibraryW(L"interception.dll");
+      if (!mod) {
+        BOOST_LOG(warning) << "진담컴 입력방식3: interception.dll을 찾지 못했습니다"sv;
+        return false;
+      }
+#if defined(__GNUC__)
+  #pragma GCC diagnostic push
+  #pragma GCC diagnostic ignored "-Wcast-function-type"
+#endif
+      g_create = reinterpret_cast<create_fn>(GetProcAddress(mod, "interception_create_context"));
+      g_destroy = reinterpret_cast<destroy_fn>(GetProcAddress(mod, "interception_destroy_context"));
+      g_send = reinterpret_cast<send_fn>(GetProcAddress(mod, "interception_send"));
+      g_hwid = reinterpret_cast<hwid_fn>(GetProcAddress(mod, "interception_get_hardware_id"));
+#if defined(__GNUC__)
+  #pragma GCC diagnostic pop
+#endif
+      if (!g_create || !g_destroy || !g_send || !g_hwid) {
+        BOOST_LOG(warning) << "진담컴 입력방식3: interception.dll 함수를 불러오지 못했습니다"sv;
+        return false;
+      }
+      g_ctx = g_create();
+      if (!g_ctx) {
+        BOOST_LOG(warning) << "진담컴 입력방식3: 드라이버 컨텍스트 생성 실패(드라이버 미설치/재부팅 필요)"sv;
+        return false;
+      }
+      char buf[512];
+      for (int d = 1; d <= 10 && !g_kbd; ++d) {
+        if (g_hwid(g_ctx, d, buf, sizeof(buf)) > 0) {
+          g_kbd = d;
+        }
+      }
+      for (int d = 11; d <= 20 && !g_mouse; ++d) {
+        if (g_hwid(g_ctx, d, buf, sizeof(buf)) > 0) {
+          g_mouse = d;
+        }
+      }
+      // 하드웨어가 안 잡혀도 1번/11번으로 보내 본다(일부 환경)
+      if (!g_kbd) {
+        g_kbd = 1;
+      }
+      if (!g_mouse) {
+        g_mouse = 11;
+      }
+      BOOST_LOG(info) << "진담컴 입력방식3 준비됨: 키보드="sv << g_kbd << " 마우스="sv << g_mouse;
+      return true;
+    }
+
+    void send_mouse(unsigned short state, unsigned short flags, short rolling, int x, int y) {
+      MouseStroke s {state, flags, rolling, x, y, 0};
+      g_send(g_ctx, g_mouse, &s, 1);
+    }
+
+    void send_key(unsigned short code, unsigned short state) {
+      KeyStroke s {code, state, 0};
+      g_send(g_ctx, g_kbd, &s, 1);
+    }
+  }  // namespace
+
+  bool enabled() {
+    return config::input.jindam_interception;
+  }
+
+  bool move(int dx, int dy) {
+    std::lock_guard lg {g_mutex};
+    if (!ensure()) {
+      return false;
+    }
+    send_mouse(0, MOUSE_MOVE_RELATIVE, 0, dx, dy);
+    return true;
+  }
+
+  bool move_abs(float x, float y, int w, int h) {
+    std::lock_guard lg {g_mutex};
+    if (!ensure() || w <= 0 || h <= 0) {
+      return false;
+    }
+    int ix = static_cast<int>(std::lround(x * 65535.0 / w));
+    int iy = static_cast<int>(std::lround(y * 65535.0 / h));
+    if (ix < 0) ix = 0; else if (ix > 65535) ix = 65535;
+    if (iy < 0) iy = 0; else if (iy > 65535) iy = 65535;
+    send_mouse(0, MOUSE_MOVE_ABSOLUTE, 0, ix, iy);
+    return true;
+  }
+
+  bool button(int sun_button, bool release) {
+    std::lock_guard lg {g_mutex};
+    if (!ensure()) {
+      return false;
+    }
+    unsigned short st = 0;
+    switch (sun_button) {
+      case BUTTON_LEFT: st = release ? MOUSE_LEFT_UP : MOUSE_LEFT_DOWN; break;
+      case BUTTON_MIDDLE: st = release ? MOUSE_MIDDLE_UP : MOUSE_MIDDLE_DOWN; break;
+      case BUTTON_RIGHT: st = release ? MOUSE_RIGHT_UP : MOUSE_RIGHT_DOWN; break;
+      case BUTTON_X1: st = release ? MOUSE_B4_UP : MOUSE_B4_DOWN; break;
+      case BUTTON_X2: st = release ? MOUSE_B5_UP : MOUSE_B5_DOWN; break;
+      default: return false;
+    }
+    send_mouse(st, MOUSE_MOVE_RELATIVE, 0, 0, 0);
+    return true;
+  }
+
+  short clamp_wheel(int d) {
+    if (d > 32767) {
+      d = 32767;
+    } else if (d < -32768) {
+      d = -32768;
+    } else if (d == 0) {
+      d = 120;
+    }
+    return static_cast<short>(d);
+  }
+
+  bool scroll_v(int high_res_distance) {
+    std::lock_guard lg {g_mutex};
+    if (!ensure()) {
+      return false;
+    }
+    send_mouse(MOUSE_WHEEL, MOUSE_MOVE_RELATIVE, clamp_wheel(high_res_distance), 0, 0);
+    return true;
+  }
+
+  bool scroll_h(int high_res_distance) {
+    std::lock_guard lg {g_mutex};
+    if (!ensure()) {
+      return false;
+    }
+    send_mouse(MOUSE_HWHEEL, MOUSE_MOVE_RELATIVE, clamp_wheel(high_res_distance), 0, 0);
+    return true;
+  }
+
+  bool key(std::uint16_t vk, bool release) {
+    std::lock_guard lg {g_mutex};
+    if (!ensure()) {
+      return false;
+    }
+    UINT sc = MapVirtualKeyW(vk, 4 /*MAPVK_VK_TO_VSC_EX*/);
+    bool extended = ((sc >> 8) & 0xFF) == 0xE0 || ((sc >> 8) & 0xFF) == 0xE1;
+    unsigned short code = static_cast<unsigned short>(sc & 0xFF);
+    if (code == 0) {
+      code = static_cast<unsigned short>(MapVirtualKeyW(vk, 0 /*MAPVK_VK_TO_VSC*/) & 0xFF);
+    }
+    if (code == 0) {
+      return false;
+    }
+    unsigned short state = release ? KEY_UP : KEY_DOWN;
+    if (extended) {
+      state |= KEY_E0;
+    }
+    send_key(code, state);
+    return true;
+  }
+
+  // 유니코드 텍스트(붙여넣기 등)는 게임 입력이 아니므로 SendInput 유니코드로 처리
+  bool text(const char *utf8, int size) {
+    if (!enabled() || !utf8 || size <= 0) {
+      return false;
+    }
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8, size, nullptr, 0);
+    if (wlen <= 0) {
+      return false;
+    }
+    std::wstring w(wlen, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8, size, w.data(), wlen);
+    std::vector<INPUT> ins;
+    ins.reserve(w.size() * 2);
+    for (wchar_t ch : w) {
+      INPUT dn {};
+      dn.type = INPUT_KEYBOARD;
+      dn.ki.wScan = ch;
+      dn.ki.dwFlags = KEYEVENTF_UNICODE;
+      INPUT up = dn;
+      up.ki.dwFlags |= KEYEVENTF_KEYUP;
+      ins.push_back(dn);
+      ins.push_back(up);
+    }
+    if (!ins.empty()) {
+      SendInput(static_cast<UINT>(ins.size()), ins.data(), sizeof(INPUT));
+    }
+    return true;
+  }
+}  // namespace platf::jindam_ic
+#endif
+
 namespace platf {
 
 #ifndef _WIN32
@@ -1045,30 +1294,65 @@ namespace platf {
 #endif
 
   void move_mouse(input_t &input, int deltaX, int deltaY) {
+#ifdef _WIN32
+    if (jindam_ic::enabled() && jindam_ic::move(deltaX, deltaY)) {
+      return;
+    }
+#endif
     virtualhid::move_mouse(virtualhid::get_input_context(input), deltaX, deltaY);
   }
 
   void abs_mouse(input_t &input, const touch_port_t &touch_port, float x, float y) {
+#ifdef _WIN32
+    if (jindam_ic::enabled() && jindam_ic::move_abs(x, y, touch_port.width, touch_port.height)) {
+      return;
+    }
+#endif
     virtualhid::abs_mouse(virtualhid::get_input_context(input), touch_port, x, y);
   }
 
   void button_mouse(input_t &input, int button, bool release) {
+#ifdef _WIN32
+    if (jindam_ic::enabled() && jindam_ic::button(button, release)) {
+      return;
+    }
+#endif
     virtualhid::button_mouse(virtualhid::get_input_context(input), button, release);
   }
 
   void scroll(input_t &input, int high_res_distance) {
+#ifdef _WIN32
+    if (jindam_ic::enabled() && jindam_ic::scroll_v(high_res_distance)) {
+      return;
+    }
+#endif
     virtualhid::scroll(virtualhid::get_input_context(input), high_res_distance);
   }
 
   void hscroll(input_t &input, int high_res_distance) {
+#ifdef _WIN32
+    if (jindam_ic::enabled() && jindam_ic::scroll_h(high_res_distance)) {
+      return;
+    }
+#endif
     virtualhid::hscroll(virtualhid::get_input_context(input), high_res_distance);
   }
 
   void keyboard_update(input_t &input, uint16_t modcode, bool release, uint8_t flags) {
+#ifdef _WIN32
+    if (jindam_ic::enabled() && jindam_ic::key(modcode, release)) {
+      return;
+    }
+#endif
     virtualhid::keyboard_update(virtualhid::get_input_context(input), modcode, release, flags);
   }
 
   void unicode(input_t &input, const char *utf8, int size) {
+#ifdef _WIN32
+    if (jindam_ic::enabled() && jindam_ic::text(utf8, size)) {
+      return;
+    }
+#endif
     virtualhid::unicode(virtualhid::get_input_context(input), utf8, size);
   }
 
