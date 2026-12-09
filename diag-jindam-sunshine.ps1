@@ -51,10 +51,22 @@ $conf = Join-Path $dir 'config\sunshine.conf'
 $m = Select-String -Path $conf -Pattern 'jindam_interception' -EA SilentlyContinue
 Write-Host ("입력방식3 설정(상위 config) : " + $(if ($m) { $m.Line } else { "없음 (!)" })) -ForegroundColor $(if ($m -match 'true') {'Green'} else {'Red'})
 
+# ---- 호스트 실행/포트 상태 ----
+Write-Host "----- Sunshine 호스트 상태 -----" -ForegroundColor Cyan
+$proc = Get-Process sunshine -EA SilentlyContinue
+Write-Host ("sunshine.exe 프로세스 : " + $(if ($proc) { "실행중 (" + ($proc | % { $_.Path } | Select -First 1) + ")" } else { "안 돌고 있음 (!)" })) -ForegroundColor $(if ($proc) {'Green'} else {'Red'})
+foreach ($port in 47984,47989,47990) {
+  $lis = Get-NetTCPConnection -LocalPort $port -State Listen -EA SilentlyContinue
+  Write-Host ("포트 $port : " + $(if ($lis) { "열림" } else { "닫힘" })) -ForegroundColor $(if ($lis) {'Green'} else {'Yellow'})
+}
+
 # ---- 로그 ----
 $log = Join-Path $dir 'config\sunshine.log'
 if (-not (Test-Path $log)) { $log = Join-Path $dir 'sunshine.log' }
 Write-Host "----- 로그 중 입력방식3/interception 줄 -----" -ForegroundColor Cyan
-$hit = Get-Content $log -EA SilentlyContinue | Select-String '진담|nterception|jindam' | Select-Object -Last 15
-if ($hit) { $hit | % { Write-Host $_.Line } } else { Write-Host "(관련 로그 없음 - 새 빌드로 접속·클릭을 한 뒤 다시 확인)" -ForegroundColor Yellow }
+Write-Host "[입력방식3 관련 줄]" -ForegroundColor DarkCyan
+$hit = Get-Content $log -EA SilentlyContinue | Select-String '진담|nterception|jindam' | Select-Object -Last 10
+if ($hit) { $hit | % { Write-Host $_.Line } } else { Write-Host "(입력방식3 관련 로그 없음)" -ForegroundColor Yellow }
+Write-Host "[로그 마지막 20줄]" -ForegroundColor DarkCyan
+Get-Content $log -Tail 20 -EA SilentlyContinue | % { Write-Host $_ }
 Write-Host "===== 끝 =====" -ForegroundColor Cyan
