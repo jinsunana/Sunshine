@@ -8,7 +8,7 @@ $work = 'C:\jindam-sun'
 Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $work | Out-Null
 $zip = "$work\jindam.zip"
-Invoke-WebRequest 'https://nightly.link/jinsunana/Sunshine/actions/runs/47995810647/jindam-Windows-AMD64.zip' -OutFile $zip -UseBasicParsing
+Invoke-WebRequest 'https://nightly.link/jinsunana/Sunshine/actions/runs/48240446821/jindam-Windows-AMD64.zip' -OutFile $zip -UseBasicParsing
 Expand-Archive $zip $work -Force
 $lite = Get-ChildItem $work -Filter '*lite.zip' -Recurse | Select-Object -First 1
 if (-not $lite) { throw "lite.zip를 찾지 못했습니다" }
