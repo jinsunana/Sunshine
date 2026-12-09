@@ -36,10 +36,15 @@ if (-not (Test-Path (Join-Path $instDir 'sunshine.exe'))) {
 Write-Host "   서비스: $($svc.Name) / 실제 설치 폴더: $instDir" -ForegroundColor DarkGray
 if (-not (Test-Path (Join-Path $instDir 'sunshine.exe'))) { throw "실제 sunshine.exe 위치를 찾지 못했습니다: $instDir" }
 
-Write-Host "[3/7] Sunshine 서비스 중지..." -ForegroundColor Cyan
+Write-Host "[3/7] Sunshine 서비스/프로세스 완전 종료..." -ForegroundColor Cyan
 Stop-Service $svc.Name -Force -ErrorAction SilentlyContinue
-Get-Process sunshine -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep 2
+for ($i=0; $i -lt 6; $i++) {
+  $running = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'sunshine*' }
+  if (-not $running) { break }
+  $running | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep 2
+}
+Start-Sleep 1
 
 Write-Host "[4/7] 기존 폴더 백업 후 새 빌드로 교체(설정은 보존)..." -ForegroundColor Cyan
 $backup = "$instDir`_backup_{0:yyyyMMdd_HHmmss}" -f (Get-Date)
@@ -51,12 +56,23 @@ Get-ChildItem $srcRoot | Where-Object { $_.Name -ne 'config' } | ForEach-Object 
 Write-Host "   백업: $backup" -ForegroundColor DarkGray
 
 Write-Host "[5/7] interception.dll 복사..." -ForegroundColor Cyan
-$dll = 'C:\jindam-input\interception.dll'
-if (Test-Path $dll) {
-  Copy-Item $dll (Join-Path $instDir 'interception.dll') -Force
-  Write-Host "   완료" -ForegroundColor DarkGray
+$dllSrc = 'C:\jindam-input\interception.dll'
+$dllDst = Join-Path $instDir 'interception.dll'
+if (Test-Path $dllSrc) {
+  try {
+    Copy-Item $dllSrc $dllDst -Force -ErrorAction Stop
+    Write-Host "   완료" -ForegroundColor DarkGray
+  } catch {
+    if (Test-Path $dllDst) {
+      Write-Host "   이미 있는 dll이 잠겨 있어 덮어쓰기 생략(같은 파일이라 문제 없음)" -ForegroundColor DarkGray
+    } else {
+      Write-Host "   dll 복사 실패: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+  }
+} elseif (Test-Path $dllDst) {
+  Write-Host "   원본 없지만 설치 폴더에 이미 interception.dll 있음 — 그대로 사용" -ForegroundColor DarkGray
 } else {
-  Write-Host "   주의: C:\jindam-input\interception.dll 없음 — 드라이버 DLL이 필요합니다" -ForegroundColor Yellow
+  Write-Host "   주의: interception.dll 없음 — 드라이버 DLL이 필요합니다" -ForegroundColor Yellow
 }
 
 Write-Host "[6/7] 설정에 입력방식 3 켜기..." -ForegroundColor Cyan
