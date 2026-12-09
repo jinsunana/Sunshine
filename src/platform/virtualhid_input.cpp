@@ -1345,20 +1345,12 @@ namespace platf {
 #endif
 
   void move_mouse(input_t &input, int deltaX, int deltaY) {
-#ifdef _WIN32
-    if (jindam_ic::enabled() && jindam_ic::move(deltaX, deltaY)) {
-      return;
-    }
-#endif
+    // 진담컴: 이동은 기존 방식(커서가 보이고 제대로 움직임). 클릭·키만 Interception으로.
     virtualhid::move_mouse(virtualhid::get_input_context(input), deltaX, deltaY);
   }
 
   void abs_mouse(input_t &input, const touch_port_t &touch_port, float x, float y) {
-#ifdef _WIN32
-    if (jindam_ic::enabled() && jindam_ic::move_abs(x, y, touch_port.width, touch_port.height)) {
-      return;
-    }
-#endif
+    // 진담컴: 이동은 기존 방식. 클릭은 아래 button_mouse에서 현재 커서 위치에 Interception으로 들어감.
     virtualhid::abs_mouse(virtualhid::get_input_context(input), touch_port, x, y);
   }
 
