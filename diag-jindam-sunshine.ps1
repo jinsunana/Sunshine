@@ -1,36 +1,60 @@
-# 진담컴 입력방식 3 진단 - 테스트 PC 관리자 PowerShell에서 실행
+# 진담컴 입력방식 3 진단 (v2) - 테스트 PC 관리자 PowerShell에서 실행
 $ErrorActionPreference = 'SilentlyContinue'
-Write-Host "===== 진담컴 입력방식 3 진단 =====" -ForegroundColor Cyan
+Write-Host "===== 진담컴 입력방식 3 진단 v2 =====" -ForegroundColor Cyan
 $svc = Get-CimInstance Win32_Service | Where-Object { $_.PathName -match 'sunshine' } | Select-Object -First 1
 if (-not $svc) { Write-Host "Sunshine 서비스 없음!" -ForegroundColor Red; return }
 $svcExe = ($svc.PathName -replace '^"','' -split '"')[0]
 if (-not (Test-Path $svcExe)) { $svcExe = ($svc.PathName -split ' ')[0] }
 $dir = Split-Path $svcExe -Parent
-Write-Host "서비스 상태 : $((Get-Service $svc.Name).Status)"
-Write-Host "설치 폴더   : $dir"
+if ((Split-Path $dir -Leaf) -ieq 'tools') { $dir = Split-Path $dir -Parent }
+if (-not (Test-Path (Join-Path $dir 'sunshine.exe'))) {
+  $f = Get-ChildItem (Split-Path $dir -Parent) -Recurse -Filter 'sunshine.exe' -EA SilentlyContinue | Where-Object { $_.Directory.Name -ne 'tools' } | Select-Object -First 1
+  if ($f) { $dir = $f.Directory.FullName }
+}
+Write-Host "서비스 상태  : $((Get-Service $svc.Name).Status)"
+Write-Host "실제 설치폴더: $dir"
+Write-Host ("sunshine.exe : " + $(if (Test-Path (Join-Path $dir 'sunshine.exe')) { "있음" } else { "없음(!)" }))
 
-# 1) interception.dll 있나
 $dll = Join-Path $dir 'interception.dll'
-Write-Host ("interception.dll : " + $(if (Test-Path $dll) { "있음 ($([math]::Round((Get-Item $dll).Length/1kb)) KB)" } else { "없음 (!)" })) -ForegroundColor $(if (Test-Path $dll) {'Green'} else {'Red'})
+Write-Host ("interception.dll(상위) : " + $(if (Test-Path $dll) { "있음" } else { "없음 (!) - 설치 스크립트 다시 실행 필요" })) -ForegroundColor $(if (Test-Path $dll) {'Green'} else {'Red'})
 
-# 2) Interception 드라이버 설치됐나
-$drv = Get-ChildItem C:\Windows\System32\drivers\ -Filter 'keyboard.sys','mouse.sys' -ErrorAction SilentlyContinue
-$icept = (Get-CimInstance Win32_SystemDriver | Where-Object { $_.Name -match 'keyboard|mouse' -and $_.PathName -match 'ercept' })
-Write-Host ("Interception 드라이버 : " + $(if ($icept) { "설치됨" } else { "확인안됨(재부팅 필요할 수 있음)" })) -ForegroundColor $(if ($icept) {'Green'} else {'Yellow'})
+# ---- 드라이버 실제 작동 테스트 ----
+Write-Host "----- Interception 드라이버 live 테스트 -----" -ForegroundColor Cyan
+$testDll = if (Test-Path $dll) { $dll } else { 'C:\jindam-input\interception.dll' }
+if (Test-Path $testDll) {
+  try {
+    $code = @"
+using System; using System.Runtime.InteropServices;
+public static class IcT {
+ [DllImport(@"$testDll", CallingConvention=CallingConvention.Cdecl)] public static extern IntPtr interception_create_context();
+ [DllImport(@"$testDll", CallingConvention=CallingConvention.Cdecl)] public static extern void interception_destroy_context(IntPtr c);
+ [DllImport(@"$testDll", CallingConvention=CallingConvention.Cdecl)] public static extern uint interception_get_hardware_id(IntPtr c,int d,byte[] b,uint s);
+}
+"@
+    Add-Type -TypeDefinition $code
+    $ctx = [IcT]::interception_create_context()
+    if ($ctx -eq [IntPtr]::Zero) {
+      Write-Host "  컨텍스트 생성 실패 → 드라이버 미설치 또는 재부팅 필요!" -ForegroundColor Red
+    } else {
+      $b = New-Object byte[] 512; $kb=0; $ms=0
+      1..10  | % { if (!$kb -and [IcT]::interception_get_hardware_id($ctx,$_,$b,512) -gt 0) { $kb=$_ } }
+      11..20 | % { if (!$ms -and [IcT]::interception_get_hardware_id($ctx,$_,$b,512) -gt 0) { $ms=$_ } }
+      [IcT]::interception_destroy_context($ctx)
+      Write-Host "  컨텍스트 OK. 키보드장치=$kb 마우스장치=$ms" -ForegroundColor $(if ($kb -and $ms) {'Green'} else {'Yellow'})
+      if (!$kb -or !$ms) { Write-Host "  장치 미검출 → 키보드/마우스가 PC에 물려있어야 함, 또는 재부팅 필요" -ForegroundColor Yellow }
+    }
+  } catch { Write-Host "  테스트 오류: $($_.Exception.Message)" -ForegroundColor Red }
+} else { Write-Host "  interception.dll 없어서 테스트 불가" -ForegroundColor Red }
 
-# 3) 설정값
-$conf = $null
-if ($svc.PathName -match '([A-Za-z]:\\[^"]*\.conf)') { $conf = $Matches[1] }
-if (-not $conf) { $conf = Join-Path $dir 'config\sunshine.conf' }
-Write-Host "설정 파일   : $conf"
-$m = Select-String -Path $conf -Pattern 'jindam_interception' -ErrorAction SilentlyContinue
-Write-Host ("입력방식3 설정 : " + $(if ($m) { $m.Line } else { "없음 (!)" })) -ForegroundColor $(if ($m -match 'true') {'Green'} else {'Red'})
+# ---- 설정 ----
+$conf = Join-Path $dir 'config\sunshine.conf'
+$m = Select-String -Path $conf -Pattern 'jindam_interception' -EA SilentlyContinue
+Write-Host ("입력방식3 설정(상위 config) : " + $(if ($m) { $m.Line } else { "없음 (!)" })) -ForegroundColor $(if ($m -match 'true') {'Green'} else {'Red'})
 
-# 4) 로그에서 입력방식3 흔적
-$log = Join-Path (Split-Path $conf) 'sunshine.log'
+# ---- 로그 ----
+$log = Join-Path $dir 'config\sunshine.log'
 if (-not (Test-Path $log)) { $log = Join-Path $dir 'sunshine.log' }
-Write-Host "로그 파일   : $log"
-Write-Host "----- 로그 중 입력방식3/interception 줄 (최근) -----" -ForegroundColor Cyan
-$hit = Get-Content $log -ErrorAction SilentlyContinue | Select-String '진담|interception|input.*method|jindam' | Select-Object -Last 15
-if ($hit) { $hit | ForEach-Object { Write-Host $_.Line } } else { Write-Host "(입력방식3 관련 로그 없음 - 아직 접속 안 했거나 설정 안 읽힘)" -ForegroundColor Yellow }
-Write-Host "===== 진단 끝 =====" -ForegroundColor Cyan
+Write-Host "----- 로그 중 입력방식3/interception 줄 -----" -ForegroundColor Cyan
+$hit = Get-Content $log -EA SilentlyContinue | Select-String '진담|nterception|jindam' | Select-Object -Last 15
+if ($hit) { $hit | % { Write-Host $_.Line } } else { Write-Host "(관련 로그 없음 - 새 빌드로 접속·클릭을 한 뒤 다시 확인)" -ForegroundColor Yellow }
+Write-Host "===== 끝 =====" -ForegroundColor Cyan
