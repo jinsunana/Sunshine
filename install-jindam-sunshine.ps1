@@ -25,7 +25,16 @@ if (-not $svc) { throw "Sunshine 서비스를 찾지 못했습니다" }
 $svcExe = ($svc.PathName -replace '^"','' -split '"')[0]
 if (-not (Test-Path $svcExe)) { $svcExe = ($svc.PathName -split ' ')[0] }
 $instDir = Split-Path $svcExe -Parent
-Write-Host "   서비스: $($svc.Name) / 설치 폴더: $instDir" -ForegroundColor DarkGray
+# 서비스 exe가 tools 하위에 있으면 실제 설치 폴더는 그 위(상위)다
+if ((Split-Path $instDir -Leaf) -ieq 'tools') { $instDir = Split-Path $instDir -Parent }
+# 실제 화면을 보내는 sunshine.exe가 있는 곳을 확정
+if (-not (Test-Path (Join-Path $instDir 'sunshine.exe'))) {
+  $found = Get-ChildItem (Split-Path $instDir -Parent) -Recurse -Filter 'sunshine.exe' -ErrorAction SilentlyContinue |
+           Where-Object { $_.Directory.Name -ne 'tools' } | Select-Object -First 1
+  if ($found) { $instDir = $found.Directory.FullName }
+}
+Write-Host "   서비스: $($svc.Name) / 실제 설치 폴더: $instDir" -ForegroundColor DarkGray
+if (-not (Test-Path (Join-Path $instDir 'sunshine.exe'))) { throw "실제 sunshine.exe 위치를 찾지 못했습니다: $instDir" }
 
 Write-Host "[3/7] Sunshine 서비스 중지..." -ForegroundColor Cyan
 Stop-Service $svc.Name -Force -ErrorAction SilentlyContinue
