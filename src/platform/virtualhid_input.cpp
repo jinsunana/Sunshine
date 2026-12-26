@@ -1041,7 +1041,6 @@ namespace platf::jindam_ic {
     using hwid_fn = unsigned int (*)(ctx_t, int, void *, unsigned int);
 
     std::mutex g_mutex;
-    bool g_tried = false;
     ctx_t g_ctx = nullptr;
     create_fn g_create = nullptr;
     destroy_fn g_destroy = nullptr;
@@ -1050,70 +1049,122 @@ namespace platf::jindam_ic {
     int g_kbd = 0;  // 1..10
     int g_mouse = 0;  // 11..20
 
-    bool ensure() {
-      if (g_ctx && g_kbd && g_mouse) {
-        return true;
-      }
-      if (g_tried && !g_ctx) {
-        return false;  // 로드 실패했으면 매번 다시 시도하지 않음
-      }
-      g_tried = true;
+    HMODULE g_mod = nullptr;
+    ULONGLONG g_last_try = 0;  // 마지막 드라이버 연결 시도 시각(ms)
+    ULONGLONG g_last_scan = 0;  // 마지막 장치 검색 시각(ms)
+    bool g_warned = false;
 
-      HMODULE mod = LoadLibraryW(L"interception.dll");
-      if (!mod) {
-        BOOST_LOG(warning) << "진담컴 입력방식3: interception.dll을 찾지 못했습니다"sv;
-        return false;
+    /**
+     * @brief 지금 실제로 있는 키보드·마우스 장치 번호를 다시 찾는다.
+     *
+     * 원격 프로그램(스타데스크·RIMO·RustDesk 등)이 가상 마우스를 붙였다 떼면 번호가 바뀌므로
+     * 처음 한 번만 정해 두면 안 된다. 없는 번호를 지어내지 않는다(없으면 0).
+     */
+    void scan() {
+      char buf[512];
+      int kbd = 0;
+      int mouse = 0;
+      for (int d = 1; d <= 10 && !kbd; ++d) {
+        if (g_hwid(g_ctx, d, buf, sizeof(buf)) > 0) {
+          kbd = d;
+        }
       }
+      for (int d = 11; d <= 20 && !mouse; ++d) {
+        if (g_hwid(g_ctx, d, buf, sizeof(buf)) > 0) {
+          mouse = d;
+        }
+      }
+      if (kbd != g_kbd || mouse != g_mouse) {
+        BOOST_LOG(info) << "진담컴 입력방식3 장치: 키보드="sv << kbd << " 마우스="sv << mouse;
+      }
+      g_kbd = kbd;
+      g_mouse = mouse;
+      g_last_scan = GetTickCount64();
+    }
+
+    /**
+     * @brief 드라이버에 연결하고 장치 목록을 최신으로 유지한다.
+     * @return 드라이버에 연결돼 있으면 true.
+     */
+    bool ensure() {
+      const ULONGLONG now = GetTickCount64();
+      if (!g_ctx) {
+        if (g_last_try && now - g_last_try < 10000) {
+          return false;  // 드라이버가 아직 없으면 10초에 한 번만 다시 시도
+        }
+        g_last_try = now;
+        if (!g_mod) {
+          g_mod = LoadLibraryW(L"interception.dll");
+          if (!g_mod) {
+            if (!g_warned) {
+              BOOST_LOG(warning) << "진담컴 입력방식3: interception.dll을 찾지 못했습니다"sv;
+              g_warned = true;
+            }
+            return false;
+          }
 #if defined(__GNUC__)
   #pragma GCC diagnostic push
   #pragma GCC diagnostic ignored "-Wcast-function-type"
 #endif
-      g_create = reinterpret_cast<create_fn>(GetProcAddress(mod, "interception_create_context"));
-      g_destroy = reinterpret_cast<destroy_fn>(GetProcAddress(mod, "interception_destroy_context"));
-      g_send = reinterpret_cast<send_fn>(GetProcAddress(mod, "interception_send"));
-      g_hwid = reinterpret_cast<hwid_fn>(GetProcAddress(mod, "interception_get_hardware_id"));
+          g_create = reinterpret_cast<create_fn>(GetProcAddress(g_mod, "interception_create_context"));
+          g_destroy = reinterpret_cast<destroy_fn>(GetProcAddress(g_mod, "interception_destroy_context"));
+          g_send = reinterpret_cast<send_fn>(GetProcAddress(g_mod, "interception_send"));
+          g_hwid = reinterpret_cast<hwid_fn>(GetProcAddress(g_mod, "interception_get_hardware_id"));
 #if defined(__GNUC__)
   #pragma GCC diagnostic pop
 #endif
-      if (!g_create || !g_destroy || !g_send || !g_hwid) {
-        BOOST_LOG(warning) << "진담컴 입력방식3: interception.dll 함수를 불러오지 못했습니다"sv;
-        return false;
-      }
-      g_ctx = g_create();
-      if (!g_ctx) {
-        BOOST_LOG(warning) << "진담컴 입력방식3: 드라이버 컨텍스트 생성 실패(드라이버 미설치/재부팅 필요)"sv;
-        return false;
-      }
-      char buf[512];
-      for (int d = 1; d <= 10 && !g_kbd; ++d) {
-        if (g_hwid(g_ctx, d, buf, sizeof(buf)) > 0) {
-          g_kbd = d;
         }
-      }
-      for (int d = 11; d <= 20 && !g_mouse; ++d) {
-        if (g_hwid(g_ctx, d, buf, sizeof(buf)) > 0) {
-          g_mouse = d;
+        if (!g_create || !g_destroy || !g_send || !g_hwid) {
+          if (!g_warned) {
+            BOOST_LOG(warning) << "진담컴 입력방식3: interception.dll 함수를 불러오지 못했습니다"sv;
+            g_warned = true;
+          }
+          return false;
         }
+        g_ctx = g_create();
+        if (!g_ctx) {
+          if (!g_warned) {
+            BOOST_LOG(warning) << "진담컴 입력방식3: 드라이버 컨텍스트 생성 실패(드라이버 미설치/재부팅 필요)"sv;
+            g_warned = true;
+          }
+          return false;
+        }
+        g_warned = false;
+        g_last_scan = 0;
+        BOOST_LOG(info) << "진담컴 입력방식3 드라이버 연결됨"sv;
       }
-      // 하드웨어가 안 잡혀도 1번/11번으로 보내 본다(일부 환경)
-      if (!g_kbd) {
-        g_kbd = 1;
+      // 장치가 다 있으면 3초마다, 하나라도 없으면 0.5초마다 다시 확인
+      const ULONGLONG every = (g_kbd && g_mouse) ? 3000 : 500;
+      if (!g_last_scan || now - g_last_scan > every) {
+        scan();
       }
-      if (!g_mouse) {
-        g_mouse = 11;
-      }
-      BOOST_LOG(info) << "진담컴 입력방식3 준비됨: 키보드="sv << g_kbd << " 마우스="sv << g_mouse;
       return true;
     }
 
-    void send_mouse(unsigned short state, unsigned short flags, short rolling, int x, int y) {
+    /**
+     * @brief 마우스 입력을 보낸다. 실패하면 장치를 다시 찾아 한 번 더 보낸다.
+     * @return 보냈으면 true. false면 호출한 쪽이 기존 방식으로 대신 보낸다.
+     */
+    bool send_mouse(unsigned short state, unsigned short flags, short rolling, int x, int y) {
       MouseStroke s {state, flags, rolling, x, y, 0};
-      g_send(g_ctx, g_mouse, &s, 1);
+      if (g_mouse && g_send(g_ctx, g_mouse, &s, 1) > 0) {
+        return true;
+      }
+      scan();
+      return g_mouse && g_send(g_ctx, g_mouse, &s, 1) > 0;
     }
 
-    void send_key(unsigned short code, unsigned short state) {
+    /**
+     * @brief 키 입력을 보낸다. 실패하면 장치를 다시 찾아 한 번 더 보낸다.
+     * @return 보냈으면 true. false면 호출한 쪽이 기존 방식으로 대신 보낸다.
+     */
+    bool send_key(unsigned short code, unsigned short state) {
       KeyStroke s {code, state, 0};
-      g_send(g_ctx, g_kbd, &s, 1);
+      if (g_kbd && g_send(g_ctx, g_kbd, &s, 1) > 0) {
+        return true;
+      }
+      scan();
+      return g_kbd && g_send(g_ctx, g_kbd, &s, 1) > 0;
     }
   }  // namespace
 
@@ -1136,8 +1187,7 @@ namespace platf::jindam_ic {
     if (!ensure()) {
       return false;
     }
-    send_mouse(0, IC_MOUSE_MOVE_RELATIVE, 0, dx, dy);
-    return true;
+    return send_mouse(0, IC_MOUSE_MOVE_RELATIVE, 0, dx, dy);
   }
 
   /**
@@ -1157,8 +1207,7 @@ namespace platf::jindam_ic {
     int iy = static_cast<int>(std::lround(y * 65535.0 / h));
     if (ix < 0) ix = 0; else if (ix > 65535) ix = 65535;
     if (iy < 0) iy = 0; else if (iy > 65535) iy = 65535;
-    send_mouse(0, IC_MOUSE_MOVE_ABSOLUTE, 0, ix, iy);
-    return true;
+    return send_mouse(0, IC_MOUSE_MOVE_ABSOLUTE, 0, ix, iy);
   }
 
   /**
@@ -1181,8 +1230,7 @@ namespace platf::jindam_ic {
       case BUTTON_X2: st = release ? IC_MOUSE_B5_UP : IC_MOUSE_B5_DOWN; break;
       default: return false;
     }
-    send_mouse(st, IC_MOUSE_MOVE_RELATIVE, 0, 0, 0);
-    return true;
+    return send_mouse(st, IC_MOUSE_MOVE_RELATIVE, 0, 0, 0);
   }
 
   /**
@@ -1211,8 +1259,7 @@ namespace platf::jindam_ic {
     if (!ensure()) {
       return false;
     }
-    send_mouse(IC_MOUSE_WHEEL, IC_MOUSE_MOVE_RELATIVE, clamp_wheel(high_res_distance), 0, 0);
-    return true;
+    return send_mouse(IC_MOUSE_WHEEL, IC_MOUSE_MOVE_RELATIVE, clamp_wheel(high_res_distance), 0, 0);
   }
 
   /**
@@ -1225,8 +1272,7 @@ namespace platf::jindam_ic {
     if (!ensure()) {
       return false;
     }
-    send_mouse(IC_MOUSE_HWHEEL, IC_MOUSE_MOVE_RELATIVE, clamp_wheel(high_res_distance), 0, 0);
-    return true;
+    return send_mouse(IC_MOUSE_HWHEEL, IC_MOUSE_MOVE_RELATIVE, clamp_wheel(high_res_distance), 0, 0);
   }
 
   /**
@@ -1253,8 +1299,7 @@ namespace platf::jindam_ic {
     if (extended) {
       state |= IC_KEY_E0;
     }
-    send_key(code, state);
-    return true;
+    return send_key(code, state);
   }
 
   // 유니코드 텍스트(붙여넣기 등)는 게임 입력이 아니므로 SendInput 유니코드로 처리
